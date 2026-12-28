@@ -1,0 +1,16 @@
+plugins { id "com.android.application" }
+android {
+    namespace "id.webtoapk.builder"
+    compileSdk 34
+    defaultConfig {
+        applicationId "id.webtoapk.builder"
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName "1.0.0"
+    }
+    buildTypes { release { minifyEnabled false } debug { minifyEnabled false } }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    packaging { resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" } }
+}
+dependencies { implementation "androidx.core:core:1.13.1" }
