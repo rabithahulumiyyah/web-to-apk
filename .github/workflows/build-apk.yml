@@ -41,6 +41,11 @@ on:
         options:
           - apk
           - aab
+      permissions:
+        description: "Izin dipilih, pisahkan koma: camera,location,microphone,files"
+        required: false
+        default: ""
+        type: string
       client_request_id:
         description: "ID permintaan dari aplikasi builder"
         required: false
@@ -71,6 +76,7 @@ jobs:
           VERSION_NAME: ${{ inputs.version_name }}
           ICON_URL: ${{ inputs.icon_url }}
           THEME_COLOR: ${{ inputs.theme_color }}
+          PERMISSIONS: ${{ inputs.permissions }}
         run: |
           python3 -m pip install --quiet pillow
           python3 scripts/configure-template.py
@@ -131,6 +137,7 @@ jobs:
           PACKAGE_NAME: ${{ inputs.package_name }}
           VERSION_NAME: ${{ inputs.version_name }}
           FORMAT: ${{ inputs.format }}
+          PERMISSIONS: ${{ inputs.permissions }}
         run: |
           {
             echo "## Build selesai ($FORMAT)"
@@ -138,5 +145,6 @@ jobs:
             echo "- Link: $WEBSITE_URL"
             echo "- Package: $PACKAGE_NAME"
             echo "- Versi: $VERSION_NAME"
+            echo "- Izin dipilih: ${PERMISSIONS:-tidak ada}"
             echo "- Unduh hasil dari bagian Artifacts di bawah. Untuk AAB, simpan keystore dan catatannya baik-baik; jangan bagikan tautan artifact."
           } >> "$GITHUB_STEP_SUMMARY"
