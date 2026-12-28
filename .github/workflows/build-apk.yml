@@ -1,4 +1,4 @@
-name: Build APK
+name: Build APK / AAB
 run-name: "Build ${{ inputs.app_name }} [${{ inputs.client_request_id }}]"
 
 on:
@@ -33,6 +33,14 @@ on:
         required: false
         default: "#0B3D36"
         type: string
+      format:
+        description: "Format hasil: apk (instal langsung) atau aab (Play Store)"
+        required: false
+        default: "apk"
+        type: choice
+        options:
+          - apk
+          - aab
       client_request_id:
         description: "ID permintaan dari aplikasi builder"
         required: false
@@ -66,23 +74,55 @@ jobs:
         run: |
           python3 -m pip install --quiet pillow
           python3 scripts/configure-template.py
-      - name: Build APK
-        run: gradle :template-app:assembleDebug --stacktrace
-      - name: Siapkan nama file APK
+      - name: Build hasil
         env:
+          FORMAT: ${{ inputs.format }}
           APP_NAME: ${{ inputs.app_name }}
+          PACKAGE_NAME: ${{ inputs.package_name }}
           VERSION_NAME: ${{ inputs.version_name }}
         run: |
           SAFE=$(echo "$APP_NAME" | tr -cd 'A-Za-z0-9 _-' | tr ' ' '-')
           [ -z "$SAFE" ] && SAFE="aplikasi"
           mkdir -p dist
-          cp template-app/build/outputs/apk/debug/template-app-debug.apk "dist/${SAFE}-${VERSION_NAME}.apk"
+          if [ "$FORMAT" = "aab" ]; then
+            PASS=$(openssl rand -base64 36 | tr -dc 'A-Za-z0-9' | head -c 32)
+            echo "::add-mask::$PASS"
+            keytool -genkeypair -v -keystore dist/upload-keystore.jks -alias upload \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$PASS" -keypass "$PASS" \
+              -dname "CN=$APP_NAME, OU=Web to APK, O=Web to APK, C=ID" >/dev/null
+            RELEASE_STORE_FILE="$PWD/dist/upload-keystore.jks" \
+            RELEASE_STORE_PASSWORD="$PASS" RELEASE_KEY_ALIAS="upload" \
+            RELEASE_KEY_PASSWORD="$PASS" \
+              gradle :template-app:bundleRelease --stacktrace
+            cp template-app/build/outputs/bundle/release/template-app-release.aab "dist/${SAFE}-${VERSION_NAME}.aab"
+            cat > "dist/CATATAN-KEYSTORE-${SAFE}.txt" <<EOF
+          KEYSTORE UPLOAD PLAY STORE — SIMPAN BAIK-BAIK
+          Aplikasi: $APP_NAME
+          Package: $PACKAGE_NAME
+          Versi: $VERSION_NAME
+          File AAB: ${SAFE}-${VERSION_NAME}.aab
+          File keystore: upload-keystore.jks
+          Alias: upload
+          Kata sandi keystore: $PASS
+          Kata sandi key: $PASS
+
+          PERINGATAN:
+          - Simpan keystore dan kata sandi ini di tempat aman. Update Play Store berikutnya harus memakai keystore yang sama; bila hilang, update bisa bermasalah.
+          - Jangan bagikan file ini atau tautan artifact GitHub. Artifact repo publik dapat dilihat siapa pun yang mengetahui tautan run.
+          - Unduh segera; artifact hanya tersimpan 14 hari.
+          - AAB ini release-signed siap upload Play Console, tetapi akun Play Console, listing, kebijakan privasi, screenshot, dan kebijakan WebView tetap tanggung jawab pemilik aplikasi.
+          EOF
+          else
+            gradle :template-app:assembleDebug --stacktrace
+            cp template-app/build/outputs/apk/debug/template-app-debug.apk "dist/${SAFE}-${VERSION_NAME}.apk"
+          fi
           ls -lh dist
-      - name: Unggah APK
+      - name: Unggah hasil
         uses: actions/upload-artifact@v4
         with:
-          name: apk-${{ inputs.client_request_id }}
-          path: dist/*.apk
+          name: ${{ inputs.format }}-${{ inputs.client_request_id }}
+          path: dist/*
           retention-days: 14
       - name: Ringkasan
         env:
@@ -90,12 +130,13 @@ jobs:
           WEBSITE_URL: ${{ inputs.website_url }}
           PACKAGE_NAME: ${{ inputs.package_name }}
           VERSION_NAME: ${{ inputs.version_name }}
+          FORMAT: ${{ inputs.format }}
         run: |
           {
-            echo "## APK selesai"
+            echo "## Build selesai ($FORMAT)"
             echo "- Aplikasi: $APP_NAME"
             echo "- Link: $WEBSITE_URL"
             echo "- Package: $PACKAGE_NAME"
             echo "- Versi: $VERSION_NAME"
-            echo "- Unduh file APK dari bagian Artifacts di bawah."
+            echo "- Unduh hasil dari bagian Artifacts di bawah. Untuk AAB, simpan keystore dan catatannya baik-baik; jangan bagikan tautan artifact."
           } >> "$GITHUB_STEP_SUMMARY"
