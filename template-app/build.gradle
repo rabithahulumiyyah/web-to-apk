@@ -17,6 +17,9 @@ android {
         buildConfigField "String", "THEME_COLOR", esc(cfg.getProperty("theme_color", "#0B3D36"))
     }
     buildFeatures { buildConfig true }
-    buildTypes { release { minifyEnabled false } debug { minifyEnabled false } }
+    buildTypes {
+        release { minifyEnabled false }
+        debug { minifyEnabled false }
+    }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }
