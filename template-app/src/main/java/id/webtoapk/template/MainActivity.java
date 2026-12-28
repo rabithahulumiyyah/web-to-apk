@@ -1,19 +1,36 @@
 package id.webtoapk.template;
 
+import android.Manifest;
 import android.app.*;
 import android.content.*;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.*;
+import android.provider.MediaStore;
 import android.view.*;
 import android.webkit.*;
 import android.widget.*;
-import java.util.Locale;
+import androidx.core.content.FileProvider;
+import java.io.File;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 
 public class MainActivity extends Activity {
     WebView web; ProgressBar progress; LinearLayout errorBox, splash;
     ValueCallback<Uri[]> fileCallback;
+    Uri cameraPhotoUri;
+    PermissionRequest pendingWebPermission;
+    GeolocationPermissions.Callback pendingGeoCallback;
+    String pendingGeoOrigin;
     static final int FILE_REQ = 42;
+    static final int WEB_PERMISSION_REQ = 43;
+    static final int GEO_PERMISSION_REQ = 44;
+
+    boolean hasPermission(String permission) {
+        return checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED;
+    }
 
     @Override protected void onCreate(Bundle b){
         super.onCreate(b);
@@ -26,6 +43,7 @@ public class MainActivity extends Activity {
         s.setLoadWithOverviewMode(true); s.setUseWideViewPort(true);
         s.setBuiltInZoomControls(true); s.setDisplayZoomControls(false);
         s.setMediaPlaybackRequiresUserGesture(false);
+        s.setGeolocationEnabled(BuildConfig.PERM_LOCATION);
         s.setUserAgentString(s.getUserAgentString()+" WebToApk/1.0");
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web,true);
@@ -55,11 +73,51 @@ public class MainActivity extends Activity {
             @Override public void onProgressChanged(WebView v,int p){
                 progress.setProgress(p); progress.setVisibility(p>=100?View.GONE:View.VISIBLE);
             }
+            @Override public void onPermissionRequest(final PermissionRequest request){
+                runOnUiThread(() -> handleWebPermissionRequest(request));
+            }
+            @Override public void onPermissionRequestCanceled(PermissionRequest request){
+                if(pendingWebPermission==request) pendingWebPermission=null;
+            }
+            @Override public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback){
+                if(!BuildConfig.PERM_LOCATION){ callback.invoke(origin,false,false); return; }
+                if(hasPermission(Manifest.permission.ACCESS_FINE_LOCATION) ||
+                   hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)){
+                    callback.invoke(origin,true,false); return;
+                }
+                pendingGeoOrigin=origin; pendingGeoCallback=callback;
+                requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION}, GEO_PERMISSION_REQ);
+            }
             @Override public boolean onShowFileChooser(WebView v,ValueCallback<Uri[]> cb,FileChooserParams params){
                 if(fileCallback!=null) fileCallback.onReceiveValue(null);
-                fileCallback=cb;
-                try{ startActivityForResult(params.createIntent(),FILE_REQ); return true; }
-                catch(Exception e){ fileCallback=null; return false; }
+                if(!BuildConfig.PERM_FILES && !BuildConfig.PERM_CAMERA){
+                    cb.onReceiveValue(null);
+                    Toast.makeText(MainActivity.this,"Upload file tidak diaktifkan untuk aplikasi ini.",Toast.LENGTH_LONG).show();
+                    return true;
+                }
+                fileCallback=cb; cameraPhotoUri=null;
+                try{
+                    Intent captureIntent = BuildConfig.PERM_CAMERA ? createCameraCaptureIntent() : null;
+                    Intent intent;
+                    if(BuildConfig.PERM_FILES){
+                        Intent pickerIntent=params.createIntent();
+                        if(captureIntent!=null){
+                            intent=new Intent(Intent.ACTION_CHOOSER);
+                            intent.putExtra(Intent.EXTRA_INTENT,pickerIntent);
+                            intent.putExtra(Intent.EXTRA_TITLE,"Pilih file atau ambil foto");
+                            intent.putExtra(Intent.EXTRA_INITIAL_INTENTS,new Intent[]{captureIntent});
+                        } else intent=pickerIntent;
+                    } else {
+                        if(captureIntent==null) throw new IllegalStateException("Kamera tidak tersedia");
+                        intent=captureIntent;
+                    }
+                    startActivityForResult(intent,FILE_REQ); return true;
+                }catch(Exception e){
+                    fileCallback=null; cameraPhotoUri=null;
+                    Toast.makeText(MainActivity.this,"Pemilih file tidak bisa dibuka.",Toast.LENGTH_LONG).show();
+                    return false;
+                }
             }
         });
         web.setDownloadListener((url,ua,disposition,mime,len)->{
@@ -103,18 +161,76 @@ public class MainActivity extends Activity {
         if(b!=null) web.restoreState(b); else web.loadUrl(BuildConfig.WEBSITE_URL);
         new Handler(Looper.getMainLooper()).postDelayed(()->splash.setVisibility(View.GONE),3500);
     }
+
+    void handleWebPermissionRequest(PermissionRequest request){
+        List<String> androidPermissions=new ArrayList<>();
+        for(String resource : request.getResources()){
+            if(PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource) && BuildConfig.PERM_CAMERA)
+                androidPermissions.add(Manifest.permission.CAMERA);
+            else if(PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource) && BuildConfig.PERM_MICROPHONE)
+                androidPermissions.add(Manifest.permission.RECORD_AUDIO);
+        }
+        if(androidPermissions.isEmpty()){ request.deny(); return; }
+        List<String> missing=new ArrayList<>();
+        for(String permission : androidPermissions)
+            if(!hasPermission(permission)) missing.add(permission);
+        if(missing.isEmpty()) grantWebResources(request);
+        else{
+            pendingWebPermission=request;
+            requestPermissions(missing.toArray(new String[0]), WEB_PERMISSION_REQ);
+        }
+    }
+
+    void grantWebResources(PermissionRequest request){
+        List<String> granted=new ArrayList<>();
+        for(String resource : request.getResources()){
+            if(PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource) && BuildConfig.PERM_CAMERA &&
+               hasPermission(Manifest.permission.CAMERA)) granted.add(resource);
+            else if(PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource) && BuildConfig.PERM_MICROPHONE &&
+               hasPermission(Manifest.permission.RECORD_AUDIO)) granted.add(resource);
+        }
+        if(granted.isEmpty()) request.deny();
+        else request.grant(granted.toArray(new String[0]));
+    }
+
+    Intent createCameraCaptureIntent() throws IOException {
+        File dir=new File(getCacheDir(),"camera");
+        if(!dir.exists() && !dir.mkdirs()) throw new IOException("Folder kamera tidak bisa dibuat");
+        File photo=File.createTempFile("foto-",".jpg",dir);
+        cameraPhotoUri=FileProvider.getUriForFile(this,getPackageName()+".fileprovider",photo);
+        Intent intent=new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+        intent.putExtra(MediaStore.EXTRA_OUTPUT,cameraPhotoUri);
+        intent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        return intent;
+    }
+
+    @Override public void onRequestPermissionsResult(int requestCode,String[] permissions,int[] grantResults){
+        super.onRequestPermissionsResult(requestCode,permissions,grantResults);
+        if(requestCode==WEB_PERMISSION_REQ && pendingWebPermission!=null){
+            PermissionRequest request=pendingWebPermission; pendingWebPermission=null;
+            grantWebResources(request);
+        } else if(requestCode==GEO_PERMISSION_REQ && pendingGeoCallback!=null){
+            boolean granted=hasPermission(Manifest.permission.ACCESS_FINE_LOCATION) ||
+                hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION);
+            pendingGeoCallback.invoke(pendingGeoOrigin,granted,false);
+            pendingGeoCallback=null; pendingGeoOrigin=null;
+        }
+    }
+
     int dp(int v){ return Math.round(v*getResources().getDisplayMetrics().density); }
     @Override protected void onSaveInstanceState(Bundle out){ super.onSaveInstanceState(out); web.saveState(out); }
     @Override protected void onActivityResult(int req,int res,Intent data){
         super.onActivityResult(req,res,data);
         if(req==FILE_REQ&&fileCallback!=null){
             Uri[] result=null;
-            if(res==RESULT_OK&&data!=null){
-                if(data.getClipData()!=null){ result=new Uri[data.getClipData().getItemCount()];
-                    for(int i=0;i<result.length;i++) result[i]=data.getClipData().getItemAt(i).getUri(); }
-                else if(data.getData()!=null) result=new Uri[]{data.getData()};
+            if(res==RESULT_OK){
+                if(data!=null && data.getClipData()!=null){
+                    result=new Uri[data.getClipData().getItemCount()];
+                    for(int i=0;i<result.length;i++) result[i]=data.getClipData().getItemAt(i).getUri();
+                } else if(data!=null && data.getData()!=null) result=new Uri[]{data.getData()};
+                else if(cameraPhotoUri!=null) result=new Uri[]{cameraPhotoUri};
             }
-            fileCallback.onReceiveValue(result); fileCallback=null;
+            fileCallback.onReceiveValue(result); fileCallback=null; cameraPhotoUri=null;
         }
     }
     @Override public void onBackPressed(){
