@@ -5,11 +5,11 @@ if (cfgFile.exists()) cfgFile.withInputStream { cfg.load(it) }
 def esc = { String s -> '"' + s.replace('\\','\\\\').replace('"','\\"') + '"' }
 android {
     namespace "id.webtoapk.template"
-    compileSdk 34
+    compileSdk 35
     defaultConfig {
         applicationId cfg.getProperty("package_name", "id.webtoapk.app")
         minSdk 24
-        targetSdk 34
+        targetSdk 35
         versionCode Integer.parseInt(cfg.getProperty("version_code", "1"))
         versionName cfg.getProperty("version_name", "1.0.0")
         buildConfigField "String", "WEBSITE_URL", esc(cfg.getProperty("website_url", "https://example.com"))
@@ -17,8 +17,22 @@ android {
         buildConfigField "String", "THEME_COLOR", esc(cfg.getProperty("theme_color", "#0B3D36"))
     }
     buildFeatures { buildConfig true }
+    signingConfigs {
+        release {
+            def storePath = System.getenv("RELEASE_STORE_FILE")
+            if (storePath) {
+                storeFile file(storePath)
+                storePassword System.getenv("RELEASE_STORE_PASSWORD")
+                keyAlias System.getenv("RELEASE_KEY_ALIAS") ?: "upload"
+                keyPassword System.getenv("RELEASE_KEY_PASSWORD")
+            }
+        }
+    }
     buildTypes {
-        release { minifyEnabled false }
+        release {
+            minifyEnabled false
+            if (System.getenv("RELEASE_STORE_FILE")) signingConfig signingConfigs.release
+        }
         debug { minifyEnabled false }
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
