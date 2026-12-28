@@ -15,6 +15,11 @@ android {
         buildConfigField "String", "WEBSITE_URL", esc(cfg.getProperty("website_url", "https://example.com"))
         buildConfigField "String", "APP_NAME", esc(cfg.getProperty("app_name", "Web App"))
         buildConfigField "String", "THEME_COLOR", esc(cfg.getProperty("theme_color", "#0B3D36"))
+        def perms = cfg.getProperty("permissions", "").split(",").collect { it.trim() }
+        buildConfigField "boolean", "PERM_CAMERA", perms.contains("camera").toString()
+        buildConfigField "boolean", "PERM_LOCATION", perms.contains("location").toString()
+        buildConfigField "boolean", "PERM_MICROPHONE", perms.contains("microphone").toString()
+        buildConfigField "boolean", "PERM_FILES", perms.contains("files").toString()
     }
     buildFeatures { buildConfig true }
     signingConfigs {
@@ -37,3 +42,4 @@ android {
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }
+dependencies { implementation "androidx.core:core:1.13.1" }
