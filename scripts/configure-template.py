@@ -18,6 +18,11 @@ version = os.environ.get("VERSION_NAME", "").strip() or "1.0.0"
 icon_url = os.environ.get("ICON_URL", "").strip()
 theme = os.environ.get("THEME_COLOR", "").strip() or "#0B3D36"
 run_number = os.environ.get("GITHUB_RUN_NUMBER", "1").strip() or "1"
+ALLOWED_PERMISSIONS = ["camera", "location", "microphone", "files"]
+raw_permissions = [x.strip().lower() for x in os.environ.get("PERMISSIONS", "").split(",") if x.strip()]
+if any(x not in ALLOWED_PERMISSIONS for x in raw_permissions):
+    fail("permissions hanya boleh camera, location, microphone, files.")
+permissions = [x for x in ALLOWED_PERMISSIONS if x in raw_permissions]
 
 p = urlparse(url)
 if p.scheme not in ("http", "https") or not p.netloc or "." not in (p.hostname or ""):
@@ -44,7 +49,38 @@ def props_escape(s):
     f"package_name={package}\n"
     f"version_name={version}\n"
     f"version_code={int(run_number) if run_number.isdigit() else 1}\n"
-    f"theme_color={theme}\n", encoding="utf-8")
+    f"theme_color={theme}\n"
+    f"permissions={','.join(permissions)}\n", encoding="utf-8")
+
+# Manifest: izin Android hanya yang dipilih pengguna. File memakai pemilih
+# sistem, jadi tidak perlu izin penyimpanan luas.
+manifest_path = TPL / "src/main/AndroidManifest.xml"
+manifest = manifest_path.read_text(encoding="utf-8")
+manifest = re.sub(r'\s*<uses-permission android:name="android\.permission\.(?!INTERNET)[^"]+"/>', "", manifest)
+manifest = re.sub(r'\s*<uses-feature android:name="android\.hardware\.(?:camera|location|microphone)[^"]*"[^>]*/>', "", manifest)
+permission_lines = []
+if "camera" in permissions:
+    permission_lines += [
+        '    <uses-permission android:name="android.permission.CAMERA"/>',
+        '    <uses-feature android:name="android.hardware.camera" android:required="false"/>',
+    ]
+if "location" in permissions:
+    permission_lines += [
+        '    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>',
+        '    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>',
+        '    <uses-feature android:name="android.hardware.location.gps" android:required="false"/>',
+    ]
+if "microphone" in permissions:
+    permission_lines += [
+        '    <uses-permission android:name="android.permission.RECORD_AUDIO"/>',
+        '    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>',
+        '    <uses-feature android:name="android.hardware.microphone" android:required="false"/>',
+    ]
+if permission_lines:
+    manifest = manifest.replace(
+        '    <uses-permission android:name="android.permission.INTERNET"/>',
+        '    <uses-permission android:name="android.permission.INTERNET"/>\n' + "\n".join(permission_lines), 1)
+manifest_path.write_text(manifest, encoding="utf-8")
 
 strings = TPL / "src/main/res/values/strings.xml"
 strings.write_text(
@@ -81,4 +117,4 @@ if icon_url:
     except Exception as e:
         print(f"::warning::Ikon tidak bisa diambil ({e}), memakai ikon bawaan.")
 
-print(f"Konfigurasi: {name} · {package} · v{version} · {url}")
+print(f"Konfigurasi: {name} · {package} · v{version} · {url} · izin: {','.join(permissions) or 'tidak ada'}")
