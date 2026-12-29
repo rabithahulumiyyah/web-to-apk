@@ -279,9 +279,9 @@ effective_permissions = [x for x in ALLOWED_PERMISSIONS if x in effective_permis
 # Pengaturan khusus AAB. Metadata Play Store disimpan/diringkas; yang
 # memengaruhi build (version code, SDK, orientasi) diterapkan di bawah.
 AAB_DEFAULTS = {
-    "version_code": 0, "min_sdk": 24, "target_sdk": 35,
+    "version_code": 0, "min_sdk": 24, "target_sdk": 36,
     "orientation": "auto", "category": "Bisnis", "privacy_url": "",
-    "support_email": "", "keystore_mode": "new", "signing_notes": "",
+    "support_email": "", "keystore_mode": "new", "signing_notes": "", "play_store": {},
 }
 try:
     raw_aab = json.loads(os.environ.get("AAB_OPTIONS_JSON") or "{}")
@@ -297,8 +297,9 @@ if not isinstance(aab["version_code"], int) or not (0 <= aab["version_code"] <= 
     fail("version code AAB tidak valid.")
 if aab["min_sdk"] not in [24, 26, 28, 29, 31]:
     fail("min SDK AAB hanya 24, 26, 28, 29, atau 31.")
-if aab["target_sdk"] not in [34, 35] or aab["target_sdk"] < aab["min_sdk"]:
-    fail("target SDK AAB hanya 34 atau 35 dan tidak boleh di bawah min SDK.")
+# Syarat Play Store sejak 31 Agustus 2026: aplikasi baru/update target API 36.
+# Payload lama 34/35 dinaikkan otomatis agar build tidak ditolak upload.
+aab["target_sdk"] = 36
 if aab["orientation"] not in ["auto", "portrait", "landscape"]:
     fail("orientasi AAB tidak dikenal.")
 AAB_CATEGORIES = ["Bisnis", "Pendidikan", "Hiburan", "Keuangan", "Kesehatan & Kebugaran",
@@ -316,6 +317,8 @@ if aab["keystore_mode"] != "new":
     fail("keystore sendiri tidak diterima lewat build publik demi keamanan.")
 if not isinstance(aab["signing_notes"], str) or len(aab["signing_notes"]) > 300 or re.search(r"[\x00-\x1f<>]", aab["signing_notes"]):
     fail("catatan signing tidak valid.")
+if not isinstance(aab["play_store"], dict):
+    fail("data Siap Play Store tidak valid.")
 
 # ---- Sumber HTML offline (tempel kode / unggah HTML-ZIP) ----
 # Bundle sudah divalidasi server, tetapi divalidasi ulang di sini sebelum
@@ -424,7 +427,7 @@ def b64(s):
 
 version_code = aab["version_code"] if output_format == "aab" and aab["version_code"] > 0 else (int(run_number) if run_number.isdigit() else 1)
 min_sdk = aab["min_sdk"] if output_format == "aab" else 24
-target_sdk = aab["target_sdk"] if output_format == "aab" else 35
+target_sdk = 36
 splash_color = features["splash_color"] or theme
 (TPL / "app-config.properties").write_text(
     f"website_url={props_escape(url)}\n"
