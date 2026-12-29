@@ -46,6 +46,16 @@ on:
         required: false
         default: ""
         type: string
+      features_json:
+        description: "Fitur aplikasi JSON tervalidasi"
+        required: false
+        default: "{}"
+        type: string
+      aab_options_json:
+        description: "Pengaturan AAB JSON tervalidasi"
+        required: false
+        default: "{}"
+        type: string
       client_request_id:
         description: "ID permintaan dari aplikasi builder"
         required: false
@@ -77,6 +87,9 @@ jobs:
           ICON_URL: ${{ inputs.icon_url }}
           THEME_COLOR: ${{ inputs.theme_color }}
           PERMISSIONS: ${{ inputs.permissions }}
+          FORMAT: ${{ inputs.format }}
+          FEATURES_JSON: ${{ inputs.features_json }}
+          AAB_OPTIONS_JSON: ${{ inputs.aab_options_json }}
         run: |
           python3 -m pip install --quiet pillow
           python3 scripts/configure-template.py
@@ -86,6 +99,7 @@ jobs:
           APP_NAME: ${{ inputs.app_name }}
           PACKAGE_NAME: ${{ inputs.package_name }}
           VERSION_NAME: ${{ inputs.version_name }}
+          AAB_OPTIONS_JSON: ${{ inputs.aab_options_json }}
         run: |
           SAFE=$(echo "$APP_NAME" | tr -cd 'A-Za-z0-9 _-' | tr ' ' '-')
           [ -z "$SAFE" ] && SAFE="aplikasi"
@@ -118,6 +132,8 @@ jobs:
           - Jangan bagikan file ini atau tautan artifact GitHub. Artifact repo publik dapat dilihat siapa pun yang mengetahui tautan run.
           - Unduh segera; artifact hanya tersimpan 14 hari.
           - AAB ini release-signed siap upload Play Console, tetapi akun Play Console, listing, kebijakan privasi, screenshot, dan kebijakan WebView tetap tanggung jawab pemilik aplikasi.
+          Pengaturan Play Store yang dicatat Vexnesia: $AAB_OPTIONS_JSON
+          Catatan: kategori, URL privasi, email dukungan, dan catatan signing adalah metadata untuk Play Console; version code, SDK, dan orientasi sudah diterapkan ke build. Jangan tulis kata sandi keystore di catatan signing.
           EOF
           else
             gradle :template-app:assembleDebug --stacktrace
@@ -138,6 +154,8 @@ jobs:
           VERSION_NAME: ${{ inputs.version_name }}
           FORMAT: ${{ inputs.format }}
           PERMISSIONS: ${{ inputs.permissions }}
+          FEATURES_JSON: ${{ inputs.features_json }}
+          AAB_OPTIONS_JSON: ${{ inputs.aab_options_json }}
         run: |
           {
             echo "## Build selesai ($FORMAT)"
@@ -146,5 +164,7 @@ jobs:
             echo "- Package: $PACKAGE_NAME"
             echo "- Versi: $VERSION_NAME"
             echo "- Izin dipilih: ${PERMISSIONS:-tidak ada}"
+            echo "- Fitur aplikasi: $FEATURES_JSON"
+            if [ "$FORMAT" = "aab" ]; then echo "- Pengaturan AAB: $AAB_OPTIONS_JSON"; fi
             echo "- Unduh hasil dari bagian Artifacts di bawah. Untuk AAB, simpan keystore dan catatannya baik-baik; jangan bagikan tautan artifact."
           } >> "$GITHUB_STEP_SUMMARY"
