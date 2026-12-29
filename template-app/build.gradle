@@ -8,8 +8,8 @@ android {
     compileSdk 35
     defaultConfig {
         applicationId cfg.getProperty("package_name", "id.webtoapk.app")
-        minSdk 24
-        targetSdk 35
+        minSdk Integer.parseInt(cfg.getProperty("min_sdk", "24"))
+        targetSdk Integer.parseInt(cfg.getProperty("target_sdk", "35"))
         versionCode Integer.parseInt(cfg.getProperty("version_code", "1"))
         versionName cfg.getProperty("version_name", "1.0.0")
         buildConfigField "String", "WEBSITE_URL", esc(cfg.getProperty("website_url", "https://example.com"))
@@ -20,6 +20,25 @@ android {
         buildConfigField "boolean", "PERM_LOCATION", perms.contains("location").toString()
         buildConfigField "boolean", "PERM_MICROPHONE", perms.contains("microphone").toString()
         buildConfigField "boolean", "PERM_FILES", perms.contains("files").toString()
+        def featBool = { String key, String fallback -> cfg.getProperty(key, fallback) }
+        buildConfigField "boolean", "FEATURE_SPLASH", featBool("feature_splash", "true")
+        buildConfigField "String", "FEATURE_SPLASH_COLOR", esc(cfg.getProperty("feature_splash_color", cfg.getProperty("theme_color", "#0B3D36")))
+        buildConfigField "int", "FEATURE_SPLASH_DURATION", cfg.getProperty("feature_splash_duration", "2")
+        buildConfigField "boolean", "FEATURE_PULL_REFRESH", featBool("feature_pull_refresh", "true")
+        buildConfigField "boolean", "FEATURE_ZOOM", featBool("feature_zoom", "true")
+        buildConfigField "boolean", "FEATURE_SHARE", featBool("feature_share", "false")
+        buildConfigField "boolean", "FEATURE_KEEP_AWAKE", featBool("feature_keep_awake", "false")
+        buildConfigField "boolean", "FEATURE_EXTERNAL_BROWSER", featBool("feature_external_browser", "false")
+        buildConfigField "boolean", "FEATURE_EXIT_CONFIRMATION", featBool("feature_exit_confirmation", "false")
+        buildConfigField "boolean", "FEATURE_FORCE_DARK", featBool("feature_force_dark", "false")
+        buildConfigField "boolean", "FEATURE_CLEAR_CACHE", featBool("feature_clear_cache", "false")
+        buildConfigField "boolean", "FEATURE_IMMERSIVE", featBool("feature_immersive", "false")
+        buildConfigField "int", "FEATURE_TEXT_SIZE", cfg.getProperty("feature_text_size", "100")
+        buildConfigField "String", "FEATURE_LOADING_STYLE", esc(cfg.getProperty("feature_loading_style", "linear"))
+        buildConfigField "String", "FEATURE_USER_AGENT_B64", esc(cfg.getProperty("feature_user_agent_b64", ""))
+        buildConfigField "String", "FEATURE_OFFLINE_TITLE_B64", esc(cfg.getProperty("feature_offline_title_b64", ""))
+        buildConfigField "String", "FEATURE_OFFLINE_MESSAGE_B64", esc(cfg.getProperty("feature_offline_message_b64", ""))
+        buildConfigField "int", "FEATURE_RATE_PROMPT_AFTER", cfg.getProperty("feature_rate_prompt_after", "0")
     }
     buildFeatures { buildConfig true }
     signingConfigs {
@@ -42,4 +61,8 @@ android {
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }
-dependencies { implementation "androidx.core:core:1.13.1" }
+dependencies {
+    implementation "androidx.core:core:1.13.1"
+    implementation "androidx.swiperefreshlayout:swiperefreshlayout:1.1.0"
+    implementation "androidx.webkit:webkit:1.11.0"
+}
