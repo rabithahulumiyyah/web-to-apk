@@ -89,29 +89,48 @@ public class MainActivity extends Activity {
                 || initialHost.endsWith("." + host);
     }
 
-    void applyImmersive() {
-        if (!BuildConfig.FEATURE_IMMERSIVE) return;
-        if (Build.VERSION.SDK_INT >= 30) {
-            WindowInsetsController controller = getWindow().getInsetsController();
-            if (controller != null) {
-                controller.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+    void applySystemBars() {
+        if (!BuildConfig.FEATURE_IMMERSIVE && BuildConfig.APPEARANCE_STATUS_BAR) return;
+        Window window = getWindow();
+        if (window == null) return;
+        View decorView = window.getDecorView();
+        if (decorView == null) return;
+        // PhoneWindow.getInsetsController() dapat melempar NPE di sebagian
+        // ROM (terbukti HyperOS) bila dipanggil sebelum DecorView terpasang,
+        // walaupun hasil controller sudah diperiksa null. Jalankan sesudah
+        // setContentView dan antrekan ke DecorView agar window siap.
+        decorView.post(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            Window currentWindow = getWindow();
+            if (currentWindow == null || currentWindow.getDecorView() == null) return;
+            if (Build.VERSION.SDK_INT >= 30) {
+                WindowInsetsController controller = currentWindow.getInsetsController();
+                if (controller == null) return;
+                if (BuildConfig.FEATURE_IMMERSIVE) {
+                    controller.hide(WindowInsets.Type.statusBars()
+                            | WindowInsets.Type.navigationBars());
+                } else if (!BuildConfig.APPEARANCE_STATUS_BAR) {
+                    controller.hide(WindowInsets.Type.statusBars());
+                }
                 controller.setSystemBarsBehavior(
                         WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            } else if (BuildConfig.FEATURE_IMMERSIVE) {
+                currentWindow.getDecorView().setSystemUiVisibility(
+                        View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                                | View.SYSTEM_UI_FLAG_FULLSCREEN
+                                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+            } else if (!BuildConfig.APPEARANCE_STATUS_BAR) {
+                currentWindow.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
             }
-        } else {
-            getWindow().getDecorView().setSystemUiVisibility(
-                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                            | View.SYSTEM_UI_FLAG_FULLSCREEN
-                            | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                            | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                            | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                            | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
-        }
+        });
     }
 
     @Override public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (hasFocus) applyImmersive();
+        if (hasFocus) applySystemBars();
     }
 
     void maybeShowRatePrompt() {
@@ -154,18 +173,8 @@ public class MainActivity extends Activity {
         int theme = Color.parseColor(BuildConfig.THEME_COLOR);
         getWindow().setStatusBarColor(theme);
         getWindow().setNavigationBarColor(theme);
-        if (!BuildConfig.APPEARANCE_STATUS_BAR) {
-            if (Build.VERSION.SDK_INT >= 30) {
-                WindowInsetsController controller = getWindow().getInsetsController();
-                if (controller != null) {
-                    controller.hide(WindowInsets.Type.statusBars());
-                    controller.setSystemBarsBehavior(
-                            WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-                }
-            } else {
-                getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
-            }
-        }
+        // Sembunyi bilah status diterapkan applySystemBars() sesudah
+        // setContentView; jangan sentuh WindowInsetsController di sini.
         if (Build.VERSION.SDK_INT >= 28
                 && !"default".equals(BuildConfig.APPEARANCE_CAMERA_CUTOUT)) {
             WindowManager.LayoutParams cutoutParams = getWindow().getAttributes();
@@ -551,9 +560,9 @@ public class MainActivity extends Activity {
         root.addView(errorBox, new FrameLayout.LayoutParams(-1, -1));
 
         setContentView(root);
+        applySystemBars();
         proBridge = new ProBridge(this, web, root);
         proBridge.attach();
-        applyImmersive();
         if (b != null) web.restoreState(b);
         else web.loadUrl(BuildConfig.WEBSITE_URL);
 
