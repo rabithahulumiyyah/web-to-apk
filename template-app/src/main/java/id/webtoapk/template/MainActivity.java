@@ -29,6 +29,8 @@ public class MainActivity extends Activity {
     LinearLayout errorBox, splash;
     SwipeRefreshLayout swipeRefresh;
     Button shareButton;
+    FrameLayout rootLayout;
+    ProBridge proBridge;
     ValueCallback<Uri[]> fileCallback;
     Uri cameraPhotoUri;
     PermissionRequest pendingWebPermission;
@@ -41,6 +43,13 @@ public class MainActivity extends Activity {
     static final int FILE_REQ = 42;
     static final int WEB_PERMISSION_REQ = 43;
     static final int GEO_PERMISSION_REQ = 44;
+
+    boolean proGroup(String group) {
+        for (String g : BuildConfig.PRO_GROUPS.split(",")) {
+            if (g.trim().equals(group)) return true;
+        }
+        return false;
+    }
 
     boolean hasPermission(String permission) {
         return checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED;
@@ -145,6 +154,45 @@ public class MainActivity extends Activity {
         int theme = Color.parseColor(BuildConfig.THEME_COLOR);
         getWindow().setStatusBarColor(theme);
         getWindow().setNavigationBarColor(theme);
+        if (!BuildConfig.APPEARANCE_STATUS_BAR) {
+            if (Build.VERSION.SDK_INT >= 30) {
+                WindowInsetsController controller = getWindow().getInsetsController();
+                if (controller != null) {
+                    controller.hide(WindowInsets.Type.statusBars());
+                    controller.setSystemBarsBehavior(
+                            WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                }
+            } else {
+                getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 28
+                && !"default".equals(BuildConfig.APPEARANCE_CAMERA_CUTOUT)) {
+            WindowManager.LayoutParams cutoutParams = getWindow().getAttributes();
+            switch (BuildConfig.APPEARANCE_CAMERA_CUTOUT) {
+                case "short_edges":
+                    cutoutParams.layoutInDisplayCutoutMode = WindowManager
+                            .LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                    break;
+                case "never":
+                    cutoutParams.layoutInDisplayCutoutMode = WindowManager
+                            .LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER;
+                    break;
+                case "always":
+                    cutoutParams.layoutInDisplayCutoutMode =
+                            Build.VERSION.SDK_INT >= 30
+                                    ? WindowManager.LayoutParams
+                                            .LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                                    : WindowManager.LayoutParams
+                                            .LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                    break;
+                default:
+                    cutoutParams.layoutInDisplayCutoutMode = WindowManager
+                            .LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;
+                    break;
+            }
+            getWindow().setAttributes(cutoutParams);
+        }
         if (BuildConfig.FEATURE_KEEP_AWAKE) {
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         }
@@ -155,6 +203,7 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
 
         FrameLayout root = new FrameLayout(this);
+        rootLayout = root;
         web = new WebView(this);
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
@@ -167,11 +216,19 @@ public class MainActivity extends Activity {
         s.setDisplayZoomControls(false);
         s.setTextZoom(BuildConfig.FEATURE_TEXT_SIZE);
         s.setMediaPlaybackRequiresUserGesture(false);
-        s.setGeolocationEnabled(BuildConfig.PERM_LOCATION);
+        s.setGeolocationEnabled(BuildConfig.PERM_LOCATION || proGroup("location"));
         String customUa = decode(BuildConfig.FEATURE_USER_AGENT_B64).trim();
-        s.setUserAgentString(customUa.isEmpty()
-                ? s.getUserAgentString() + " Vexnesia/1.0"
-                : customUa);
+        if (!customUa.isEmpty()) {
+            s.setUserAgentString(customUa);
+        } else if (BuildConfig.APPEARANCE_DESKTOP_MODE) {
+            s.setUserAgentString("Mozilla/5.0 (X11; Linux x86_64) "
+                    + "AppleWebKit/537.36 (KHTML, like Gecko) "
+                    + "Chrome/124.0.0.0 Safari/537.36 Vexnesia/1.0");
+            s.setUseWideViewPort(true);
+            s.setLoadWithOverviewMode(true);
+        } else {
+            s.setUserAgentString(s.getUserAgentString() + " Vexnesia/1.0");
+        }
         if (BuildConfig.FEATURE_FORCE_DARK
                 && WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK)) {
             WebSettingsCompat.setForceDark(s, WebSettingsCompat.FORCE_DARK_ON);
@@ -216,12 +273,14 @@ public class MainActivity extends Activity {
             }
 
             @Override public void onPageStarted(WebView v, String url, android.graphics.Bitmap fav) {
+                if (proBridge != null) proBridge.injectJs();
                 pageSettled = false;
                 setLoadingVisible(true);
                 errorBox.setVisibility(View.GONE);
             }
 
             @Override public void onPageFinished(WebView v, String url) {
+                if (proBridge != null) proBridge.injectJs();
                 pageSettled = true;
                 setLoadingVisible(false);
                 if (swipeRefresh != null) swipeRefresh.setRefreshing(false);
@@ -258,7 +317,7 @@ public class MainActivity extends Activity {
 
             @Override public void onGeolocationPermissionsShowPrompt(
                     String origin, GeolocationPermissions.Callback callback) {
-                if (!BuildConfig.PERM_LOCATION) {
+                if (!BuildConfig.PERM_LOCATION && !proGroup("location")) {
                     callback.invoke(origin, false, false);
                     return;
                 }
@@ -277,7 +336,8 @@ public class MainActivity extends Activity {
             @Override public boolean onShowFileChooser(
                     WebView v, ValueCallback<Uri[]> cb, FileChooserParams params) {
                 if (fileCallback != null) fileCallback.onReceiveValue(null);
-                if (!BuildConfig.PERM_FILES && !BuildConfig.PERM_CAMERA) {
+                if (!BuildConfig.PERM_FILES && !BuildConfig.PERM_CAMERA
+                        && !proGroup("files") && !proGroup("camera_audio")) {
                     cb.onReceiveValue(null);
                     Toast.makeText(MainActivity.this,
                             "Upload file tidak diaktifkan untuk aplikasi ini.",
@@ -287,10 +347,11 @@ public class MainActivity extends Activity {
                 fileCallback = cb;
                 cameraPhotoUri = null;
                 try {
-                    Intent captureIntent = BuildConfig.PERM_CAMERA
+                    Intent captureIntent = (BuildConfig.PERM_CAMERA
+                            || proGroup("camera_audio"))
                             ? createCameraCaptureIntent() : null;
                     Intent intent;
-                    if (BuildConfig.PERM_FILES) {
+                    if (BuildConfig.PERM_FILES || proGroup("files")) {
                         Intent pickerIntent = params.createIntent();
                         if (captureIntent != null) {
                             intent = new Intent(Intent.ACTION_CHOOSER);
@@ -343,7 +404,52 @@ public class MainActivity extends Activity {
         swipeRefresh.setColorSchemeColors(theme);
         swipeRefresh.setOnRefreshListener(() -> web.reload());
         swipeRefresh.addView(web, new SwipeRefreshLayout.LayoutParams(-1, -1));
-        root.addView(swipeRefresh, new FrameLayout.LayoutParams(-1, -1));
+        if (BuildConfig.APPEARANCE_ACTION_BAR) {
+            LinearLayout column = new LinearLayout(this);
+            column.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout actionBar = new LinearLayout(this);
+            actionBar.setOrientation(LinearLayout.HORIZONTAL);
+            actionBar.setGravity(Gravity.CENTER_VERTICAL);
+            actionBar.setBackgroundColor(theme);
+            actionBar.setPadding(dp(4), dp(6), dp(16), dp(6));
+            Button backButton = new Button(this);
+            backButton.setText("\u2039");
+            backButton.setTextSize(22);
+            backButton.setTextColor(Color.WHITE);
+            backButton.setBackgroundColor(Color.TRANSPARENT);
+            backButton.setContentDescription("Kembali");
+            backButton.setOnClickListener(v -> onBackPressed());
+            actionBar.addView(backButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
+            TextView actionTitle = new TextView(this);
+            actionTitle.setText(BuildConfig.APP_NAME);
+            actionTitle.setTextColor(Color.WHITE);
+            actionTitle.setTextSize(18);
+            actionTitle.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            actionTitle.setSingleLine(true);
+            actionTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            actionBar.addView(actionTitle, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            column.addView(actionBar, new LinearLayout.LayoutParams(-1,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+            column.addView(swipeRefresh, new LinearLayout.LayoutParams(-1, 0, 1f));
+            root.addView(column, new FrameLayout.LayoutParams(-1, -1));
+        } else {
+            root.addView(swipeRefresh, new FrameLayout.LayoutParams(-1, -1));
+        }
+        if (!BuildConfig.APPEARANCE_REMOVE_WATERMARK) {
+            TextView watermark = new TextView(this);
+            watermark.setText("Dibuat dengan Vexnesia");
+            watermark.setTextSize(10);
+            watermark.setTextColor(0xCCFFFFFF);
+            watermark.setBackgroundColor(0x66000000);
+            watermark.setPadding(dp(8), dp(3), dp(8), dp(3));
+            FrameLayout.LayoutParams watermarkParams = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.BOTTOM | Gravity.START);
+            watermarkParams.setMargins(dp(10), dp(10), dp(10), dp(10));
+            root.addView(watermark, watermarkParams);
+        }
 
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setMax(100);
@@ -445,6 +551,8 @@ public class MainActivity extends Activity {
         root.addView(errorBox, new FrameLayout.LayoutParams(-1, -1));
 
         setContentView(root);
+        proBridge = new ProBridge(this, web, root);
+        proBridge.attach();
         applyImmersive();
         if (b != null) web.restoreState(b);
         else web.loadUrl(BuildConfig.WEBSITE_URL);
@@ -466,10 +574,10 @@ public class MainActivity extends Activity {
         List<String> androidPermissions = new ArrayList<>();
         for (String resource : request.getResources()) {
             if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)
-                    && BuildConfig.PERM_CAMERA) {
+                    && (BuildConfig.PERM_CAMERA || proGroup("camera_audio"))) {
                 androidPermissions.add(Manifest.permission.CAMERA);
             } else if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)
-                    && BuildConfig.PERM_MICROPHONE) {
+                    && (BuildConfig.PERM_MICROPHONE || proGroup("camera_audio"))) {
                 androidPermissions.add(Manifest.permission.RECORD_AUDIO);
             }
         }
@@ -493,11 +601,11 @@ public class MainActivity extends Activity {
         List<String> granted = new ArrayList<>();
         for (String resource : request.getResources()) {
             if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)
-                    && BuildConfig.PERM_CAMERA
+                    && (BuildConfig.PERM_CAMERA || proGroup("camera_audio"))
                     && hasPermission(Manifest.permission.CAMERA)) {
                 granted.add(resource);
             } else if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)
-                    && BuildConfig.PERM_MICROPHONE
+                    && (BuildConfig.PERM_MICROPHONE || proGroup("camera_audio"))
                     && hasPermission(Manifest.permission.RECORD_AUDIO)) {
                 granted.add(resource);
             }
@@ -519,9 +627,23 @@ public class MainActivity extends Activity {
         return intent;
     }
 
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (proBridge != null) proBridge.captureLaunchIntent(intent);
+    }
+
+    @Override protected void onDestroy() {
+        if (proBridge != null) proBridge.destroy();
+        super.onDestroy();
+    }
+
     @Override public void onRequestPermissionsResult(
             int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (proBridge != null && proBridge.onRequestPermissionsResult(requestCode)) {
+            return;
+        }
         if (requestCode == WEB_PERMISSION_REQ && pendingWebPermission != null) {
             PermissionRequest request = pendingWebPermission;
             pendingWebPermission = null;
@@ -546,6 +668,9 @@ public class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if (proBridge != null && proBridge.onActivityResult(req, res, data)) {
+            return;
+        }
         if (req == FILE_REQ && fileCallback != null) {
             Uri[] result = null;
             if (res == RESULT_OK) {

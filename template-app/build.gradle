@@ -39,6 +39,36 @@ android {
         buildConfigField "String", "FEATURE_OFFLINE_TITLE_B64", esc(cfg.getProperty("feature_offline_title_b64", ""))
         buildConfigField "String", "FEATURE_OFFLINE_MESSAGE_B64", esc(cfg.getProperty("feature_offline_message_b64", ""))
         buildConfigField "int", "FEATURE_RATE_PROMPT_AFTER", cfg.getProperty("feature_rate_prompt_after", "0")
+        // Fitur Pro: kelompok terpilih + ID AdMob pengguna (kosong bila tidak dipilih).
+        buildConfigField "String", "PRO_GROUPS", esc(cfg.getProperty("pro_groups", ""))
+        buildConfigField "String", "ADMOB_APP_ID", esc(cfg.getProperty("admob_app_id", ""))
+        buildConfigField "String", "ADMOB_BANNER_ID", esc(cfg.getProperty("admob_banner_id", ""))
+        buildConfigField "String", "ADMOB_INTERSTITIAL_ID", esc(cfg.getProperty("admob_interstitial_id", ""))
+        buildConfigField "String", "ADMOB_REWARDED_ID", esc(cfg.getProperty("admob_rewarded_id", ""))
+        buildConfigField "boolean", "ADMOB_TFCD", cfg.getProperty("admob_tfcd", "false")
+        buildConfigField "boolean", "ADMOB_TFUA", cfg.getProperty("admob_tfua", "false")
+        buildConfigField "String", "ADMOB_MAX_CONTENT_RATING", esc(cfg.getProperty("admob_max_content_rating", ""))
+        buildConfigField "boolean", "ADMOB_UMP_TEST", cfg.getProperty("admob_ump_test", "false")
+        buildConfigField "boolean", "ADMOB_TEST_ADS", cfg.getProperty("admob_test_ads", "false")
+        buildConfigField "String", "ADMOB_TEST_DEVICE_IDS", esc(cfg.getProperty("admob_test_device_ids", ""))
+        buildConfigField "boolean", "ADMOB_BANNER_ENABLED", cfg.getProperty("admob_banner_enabled", "false")
+        buildConfigField "boolean", "ADMOB_INTERSTITIAL_ENABLED", cfg.getProperty("admob_interstitial_enabled", "false")
+        buildConfigField "boolean", "ADMOB_REWARDED_ENABLED", cfg.getProperty("admob_rewarded_enabled", "false")
+        // Tampilan (features.appearance). remove_watermark=true berarti tanpa tanda air.
+        buildConfigField "String", "APPEARANCE_ORIENTATION", esc(cfg.getProperty("appearance_orientation", "auto"))
+        buildConfigField "boolean", "APPEARANCE_STATUS_BAR", cfg.getProperty("appearance_status_bar", "true")
+        buildConfigField "boolean", "APPEARANCE_ACTION_BAR", cfg.getProperty("appearance_action_bar", "false")
+        buildConfigField "String", "APPEARANCE_CAMERA_CUTOUT", esc(cfg.getProperty("appearance_camera_cutout", "default"))
+        buildConfigField "boolean", "APPEARANCE_DESKTOP_MODE", cfg.getProperty("appearance_desktop_mode", "false")
+        buildConfigField "boolean", "APPEARANCE_REMOVE_WATERMARK", cfg.getProperty("appearance_remove_watermark", "true")
+    }
+    // Implementasi AdMob hanya dikompilasi bila kelompok admob dipilih;
+    // selain itu versi tanpa SDK iklan yang dipakai.
+    sourceSets {
+        main {
+            def proGroups = cfg.getProperty("pro_groups", "").split(",").collect { it.trim() }
+            java.srcDirs += proGroups.contains("admob") ? "src/admob/java" : "src/noadmob/java"
+        }
     }
     buildFeatures { buildConfig true }
     signingConfigs {
@@ -65,4 +95,11 @@ dependencies {
     implementation "androidx.core:core:1.13.1"
     implementation "androidx.swiperefreshlayout:swiperefreshlayout:1.1.0"
     implementation "androidx.webkit:webkit:1.11.0"
+    // Dependensi kondisional Fitur Pro: SDK iklan + UMP hanya bila kelompok
+    // admob dipilih. Biometrik memakai framework API 28+, tanpa dependensi.
+    def proGroups = cfg.getProperty("pro_groups", "").split(",").collect { it.trim() }
+    if (proGroups.contains("admob")) {
+        implementation "com.google.android.gms:play-services-ads:23.6.0"
+        implementation "com.google.android.ump:user-messaging-platform:3.1.0"
+    }
 }
