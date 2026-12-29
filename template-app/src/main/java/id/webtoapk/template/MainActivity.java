@@ -216,6 +216,13 @@ public class MainActivity extends Activity {
         web = new WebView(this);
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
+        if (BuildConfig.OFFLINE_ASSETS) {
+            // HTML tempel/unggahan dibundel di assets/www dan dibuka offline.
+            s.setAllowFileAccess(true);
+            s.setAllowContentAccess(true);
+            s.setAllowFileAccessFromFileURLs(true);
+            s.setAllowUniversalAccessFromFileURLs(false);
+        }
         s.setDomStorageEnabled(true);
         s.setDatabaseEnabled(true);
         s.setLoadWithOverviewMode(true);
@@ -254,6 +261,12 @@ public class MainActivity extends Activity {
                 Uri uri = req.getUrl();
                 String url = uri.toString();
                 String scheme = uri.getScheme();
+                if ("file".equals(scheme)) {
+                    // Hanya aset offline milik aplikasi sendiri yang boleh
+                    // dinavigasi; jalur file lain di HP ditolak.
+                    return !(BuildConfig.OFFLINE_ASSETS
+                            && url.startsWith("file:///android_asset/www/"));
+                }
                 if ("http".equals(scheme) || "https".equals(scheme)) {
                     if (BuildConfig.FEATURE_EXTERNAL_BROWSER && !isInternalHost(uri.getHost())) {
                         try {

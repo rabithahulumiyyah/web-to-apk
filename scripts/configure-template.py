@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Validasi input workflow dan tulis konfigurasi template-app.
 Input dibaca dari environment agar tidak ada shell injection."""
-import base64, json, os, re, sys, urllib.request, xml.sax.saxutils
+import base64, json, os, re, shutil, stat, sys, urllib.request, xml.sax.saxutils, zipfile
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -16,6 +16,10 @@ name = os.environ.get("APP_NAME", "").strip() or "Web App"
 package = os.environ.get("PACKAGE_NAME", "").strip() or "id.webtoapk.app"
 version = os.environ.get("VERSION_NAME", "").strip() or "1.0.0"
 icon_url = os.environ.get("ICON_URL", "").strip()
+source_mode = os.environ.get("SOURCE_MODE", "link").strip().lower() or "link"
+asset_zip_path = os.environ.get("ASSET_ZIP_PATH", "").strip()
+icon_path = os.environ.get("ICON_PATH", "").strip()
+source_name = os.environ.get("SOURCE_NAME", "").strip()[:120]
 theme = os.environ.get("THEME_COLOR", "").strip() or "#0B3D36"
 run_number = os.environ.get("GITHUB_RUN_NUMBER", "1").strip() or "1"
 ALLOWED_PERMISSIONS = ["camera", "location", "microphone", "files"]
@@ -125,6 +129,11 @@ appearance = {"orientation": "auto", "status_bar": True, "action_bar": False,
               "remove_watermark": raw_appearance is None}
 if raw_appearance:
     appearance.update(raw_appearance)
+for _k in ("status_bar", "action_bar"):
+    if appearance[_k] == "show":
+        appearance[_k] = True
+    elif appearance[_k] == "hide":
+        appearance[_k] = False
 if appearance["orientation"] not in ["auto", "portrait", "landscape"]:
     fail("appearance.orientation hanya auto, portrait, atau landscape.")
 if appearance["camera_cutout"] not in ["default", "short_edges", "never", "always"]:
@@ -268,8 +277,91 @@ if aab["keystore_mode"] != "new":
 if not isinstance(aab["signing_notes"], str) or len(aab["signing_notes"]) > 300 or re.search(r"[\x00-\x1f<>]", aab["signing_notes"]):
     fail("catatan signing tidak valid.")
 
+# ---- Sumber HTML offline (tempel kode / unggah HTML-ZIP) ----
+# Bundle sudah divalidasi server, tetapi divalidasi ulang di sini sebelum
+# diekstrak: batas ukuran/jumlah, ekstensi aman, tanpa zip-slip/symlink.
+OFFLINE_EXTENSIONS = {
+    "html", "htm", "css", "js", "mjs", "json", "map", "png", "jpg", "jpeg",
+    "gif", "webp", "svg", "ico", "avif", "woff", "woff2", "ttf", "otf",
+    "eot", "mp3", "mp4", "webm", "wav", "ogg", "m4a", "txt", "md", "xml",
+    "pdf", "wasm",
+}
+offline_assets = False
+if source_mode not in ("link", "html"):
+    fail("source_mode hanya link atau html.")
+if source_mode == "html":
+    if not asset_zip_path or not Path(asset_zip_path).is_file():
+        fail("bundle HTML offline tidak ditemukan.")
+    bundle = Path(asset_zip_path)
+    if bundle.stat().st_size > 5 * 1024 * 1024:
+        fail("bundle HTML melebihi 5 MB.")
+    try:
+        zf = zipfile.ZipFile(bundle)
+    except Exception:
+        fail("bundle HTML bukan ZIP yang valid.")
+    entries = []
+    total_uncompressed = 0
+    for info in zf.infolist():
+        raw_name = info.filename.replace("\\", "/")
+        if raw_name.endswith("/"):
+            continue
+        parts = [x for x in raw_name.split("/") if x not in ("", ".")]
+        if (not parts or raw_name.startswith("/") or ".." in parts
+                or re.match(r"^[A-Za-z]:", raw_name)):
+            fail(f"jalur berkas tidak aman di bundle: {info.filename}")
+        mode = (info.external_attr >> 16) & 0xFFFF
+        if stat.S_ISLNK(mode):
+            fail(f"symlink tidak diterima di bundle: {info.filename}")
+        if info.flag_bits & 0x1:
+            fail("bundle ZIP terenkripsi tidak diterima.")
+        ext = parts[-1].rsplit(".", 1)[-1].lower() if "." in parts[-1] else ""
+        if ext not in OFFLINE_EXTENSIONS:
+            fail(f"jenis berkas tidak diterima di bundle: {info.filename}")
+        if info.file_size > 5 * 1024 * 1024:
+            fail(f"berkas terlalu besar di bundle: {info.filename}")
+        total_uncompressed += info.file_size
+        entries.append((info, "/".join(parts)))
+    if not entries or len(entries) > 200:
+        fail("bundle HTML harus berisi 1-200 berkas.")
+    if total_uncompressed > 10 * 1024 * 1024:
+        fail("isi bundle HTML melebihi 10 MB sesudah dibuka.")
+    names = [entry_name for _, entry_name in entries]
+    if "index.html" in names:
+        prefix = ""
+    else:
+        tops = {name.split("/")[0] for name in names}
+        if len(tops) == 1:
+            top = next(iter(tops))
+            if f"{top}/index.html" not in names:
+                fail("ZIP harus berisi index.html di akar atau di dalam satu folder utama.")
+            prefix = top + "/"
+        else:
+            fail("ZIP harus berisi index.html di akar atau di dalam satu folder utama.")
+    www = TPL / "src/main/assets/www"
+    if www.exists():
+        shutil.rmtree(www)
+    www.mkdir(parents=True)
+    for info, entry_name in entries:
+        if prefix and not entry_name.startswith(prefix):
+            continue
+        rel = entry_name[len(prefix):] if prefix else entry_name
+        if not rel:
+            continue
+        dest = (www / rel).resolve()
+        if www.resolve() not in dest.parents and dest != www.resolve():
+            fail(f"jalur berkas tidak aman di bundle: {info.filename}")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with zf.open(info) as src, open(dest, "wb") as out:
+            shutil.copyfileobj(src, out, 1024 * 64)
+    if not (www / "index.html").is_file():
+        fail("index.html tidak ditemukan sesudah bundle dibuka.")
+    offline_assets = True
+    url = "file:///android_asset/www/index.html"
+    print(f"HTML offline dipasang: {len(entries)} berkas, "
+          f"{total_uncompressed} byte, sumber {source_name or '-'}.")
+
 p = urlparse(url)
-if p.scheme not in ("http", "https") or not p.netloc or "." not in (p.hostname or ""):
+if not offline_assets and (p.scheme not in ("http", "https") or not p.netloc or "." not in (p.hostname or "")):
     fail("website_url harus link http/https yang valid.")
 if len(name) > 60:
     fail("app_name terlalu panjang (maks 60 karakter).")
@@ -296,6 +388,7 @@ target_sdk = aab["target_sdk"] if output_format == "aab" else 35
 splash_color = features["splash_color"] or theme
 (TPL / "app-config.properties").write_text(
     f"website_url={props_escape(url)}\n"
+    f"offline_assets={str(offline_assets).lower()}\n"
     f"app_name={props_escape(name)}\n"
     f"package_name={package}\n"
     f"version_name={version}\n"
@@ -538,14 +631,17 @@ colors.write_text(
     '<?xml version="1.0" encoding="utf-8"?>\n<resources>'
     f'<color name="theme_color">{theme}</color></resources>\n', encoding="utf-8")
 
-# Ikon: unduh bila ada, buat mipmap PNG; gagal = ikon bawaan.
-if icon_url:
+# Ikon: berkas unggahan didahulukan, lalu URL; gagal = ikon bawaan.
+if icon_path or icon_url:
     try:
         from PIL import Image
         import io
-        req = urllib.request.Request(icon_url, headers={"User-Agent": "WebToApk/1.0"})
-        with urllib.request.urlopen(req, timeout=20) as r:
-            data = r.read(5 * 1024 * 1024)
+        if icon_path:
+            data = Path(icon_path).read_bytes()[:5 * 1024 * 1024]
+        else:
+            req = urllib.request.Request(icon_url, headers={"User-Agent": "WebToApk/1.0"})
+            with urllib.request.urlopen(req, timeout=20) as r:
+                data = r.read(5 * 1024 * 1024)
         img = Image.open(io.BytesIO(data)).convert("RGBA")
         # tengah persegi
         side = min(img.size)

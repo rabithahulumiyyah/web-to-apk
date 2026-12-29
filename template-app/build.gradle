@@ -13,6 +13,7 @@ android {
         versionCode Integer.parseInt(cfg.getProperty("version_code", "1"))
         versionName cfg.getProperty("version_name", "1.0.0")
         buildConfigField "String", "WEBSITE_URL", esc(cfg.getProperty("website_url", "https://example.com"))
+        buildConfigField "boolean", "OFFLINE_ASSETS", cfg.getProperty("offline_assets", "false")
         buildConfigField "String", "APP_NAME", esc(cfg.getProperty("app_name", "Web App"))
         buildConfigField "String", "THEME_COLOR", esc(cfg.getProperty("theme_color", "#0B3D36"))
         def perms = cfg.getProperty("permissions", "").split(",").collect { it.trim() }
