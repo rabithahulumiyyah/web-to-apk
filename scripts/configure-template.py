@@ -30,6 +30,7 @@ permissions = [x for x in ALLOWED_PERMISSIONS if x in raw_permissions]
 
 # Fitur aplikasi: hanya katalog aman yang benar-benar diterapkan template.
 FEATURE_DEFAULTS = {
+    "_vexnesia_source": None,
     "splash": True, "splash_color": "", "splash_duration": 2,
     "pull_refresh": True, "zoom": True, "share": False,
     "keep_awake": False, "external_browser": False,
@@ -65,6 +66,45 @@ for key, limit in [("user_agent", 200), ("offline_title", 80), ("offline_message
         fail(f"fitur {key} tidak valid.")
 if features["splash_color"] and not re.fullmatch(r"#[0-9a-fA-F]{6}", str(features["splash_color"])):
     fail("warna splash harus format #RRGGBB.")
+
+# Kanal sumber internal dari server Vexnesia (workflow tidak berubah):
+# mode HTML offline / ikon unggahan diunduh bertoken, lalu token dimusnahkan
+# lewat endpoint consume sesudah berkas aman di runner.
+_source = features.get("_vexnesia_source")
+_consume_url = ""
+_consume_token = ""
+if _source is not None:
+    if not isinstance(_source, dict) or set(_source) - {
+            "mode", "asset_url", "icon_asset_url", "token", "name", "consume_url"}:
+        fail("sumber internal tidak dikenal.")
+    source_mode = str(_source.get("mode") or "link").lower()
+    source_name = str(_source.get("name") or "")[:120]
+    _consume_url = str(_source.get("consume_url") or "")
+    _consume_token = str(_source.get("token") or "")
+    def _download_asset(url, dest, limit):
+        parsed = urlparse(url)
+        if parsed.scheme != "https" and not (
+                parsed.scheme == "http" and parsed.hostname in ("127.0.0.1", "localhost")):
+            fail("URL berkas sumber harus https.")
+        req = urllib.request.Request(url, headers={
+            "User-Agent": "VexnesiaBuild/1.0", "x-asset-token": _consume_token})
+        with urllib.request.urlopen(req, timeout=120) as r:
+            data = r.read(limit + 1)
+        if len(data) > limit:
+            fail("berkas sumber melebihi batas ukuran.")
+        Path(dest).write_bytes(data)
+        return dest
+    try:
+        if _source.get("asset_url"):
+            asset_zip_path = _download_asset(
+                str(_source["asset_url"]), "/tmp/vexnesia-bundle.zip", 5 * 1024 * 1024)
+        if _source.get("icon_asset_url"):
+            icon_path = _download_asset(
+                str(_source["icon_asset_url"]), "/tmp/vexnesia-icon.bin", 1024 * 1024)
+    except SystemExit:
+        raise
+    except Exception as e:
+        fail(f"berkas sumber HTML/ikon tidak bisa diambil ({type(e).__name__}).")
 
 # ---- Fitur Pro: 13 kelompok method window.AndroidAPI ----
 PRO_GROUPS = ["notifications", "permissions", "device", "sharing", "location",
@@ -662,7 +702,7 @@ if icon_path or icon_url:
 
 safe_features = {k: v for k, v in features.items()
                  if k not in ("admob", "pro_groups", "appearance",
-                              "extra_permissions")}
+                              "extra_permissions", "_vexnesia_source")}
 admob_summary = ("tidak dipilih" if "admob" not in pro_groups else
                  ("mode uji" if admob["test_ads"] else "mode nyata")
                  + f" banner={admob['banner_enabled']}"
@@ -672,6 +712,15 @@ admob_summary = ("tidak dipilih" if "admob" not in pro_groups else
                  + f" rating={admob['max_content_rating'] or '-'}"
                  + f" ump_test={admob['ump_test']}"
                  + f" perangkat_uji={len(admob['test_device_ids'])}")
+if _consume_url and _consume_token:
+    try:
+        req = urllib.request.Request(_consume_url, data=b"{}", method="POST", headers={
+            "User-Agent": "VexnesiaBuild/1.0", "x-asset-token": _consume_token,
+            "content-type": "application/json"})
+        urllib.request.urlopen(req, timeout=30).read()
+        print("Berkas sumber di server sudah dihapus sesudah diambil.")
+    except Exception:
+        print("::warning::Berkas sumber di server belum terhapus; kedaluwarsa otomatis.")
 print(f"Konfigurasi: {name} · {package} · v{version} ({version_code}) · {url} · "
       f"izin: {','.join(permissions) or 'tidak ada'} · "
       f"fitur: {json.dumps(safe_features, ensure_ascii=False)} · "
