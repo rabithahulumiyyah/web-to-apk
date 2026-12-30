@@ -1,0 +1,38 @@
+{
+  "bin": {
+    "vexnesia": "bin/vexnesia.mjs"
+  },
+  "description": "CLI Vexnesia: ubah website atau HTML menjadi APK dan AAB Play Store dari terminal atau agent AI.",
+  "engines": {
+    "node": ">=18"
+  },
+  "files": [
+    "bin/vexnesia.mjs",
+    "README.md",
+    "LICENSE"
+  ],
+  "homepage": "https://web-to-apk.tabanidev.workers.dev/docs#cli",
+  "keywords": [
+    "vexnesia",
+    "website-to-apk",
+    "apk",
+    "aab",
+    "mcp",
+    "android"
+  ],
+  "license": "MIT",
+  "name": "vexnesia",
+  "type": "module",
+  "version": "1.0.0",
+  "author": "Vexnesia",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rabithahulumiyyah/web-to-apk.git"
+  },
+  "bugs": {
+    "url": "https://github.com/rabithahulumiyyah/web-to-apk/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

@@ -1,4 +1,8 @@
 plugins { id "com.android.application" }
+// Push FCM hanya bila google-services.json pengguna dipasang configure-template.
+if (file("google-services.json").exists()) {
+    apply plugin: "com.google.gms.google-services"
+}
 def cfg = new Properties()
 def cfgFile = file("app-config.properties")
 if (cfgFile.exists()) cfgFile.withInputStream { cfg.load(it) }
@@ -42,6 +46,7 @@ android {
         buildConfigField "int", "FEATURE_RATE_PROMPT_AFTER", cfg.getProperty("feature_rate_prompt_after", "0")
         // Fitur Pro: kelompok terpilih + ID AdMob pengguna (kosong bila tidak dipilih).
         buildConfigField "String", "PRO_GROUPS", esc(cfg.getProperty("pro_groups", ""))
+        buildConfigField "boolean", "PUSH_ENABLED", cfg.getProperty("push_enabled", "false")
         buildConfigField "String", "ADMOB_APP_ID", esc(cfg.getProperty("admob_app_id", ""))
         buildConfigField "String", "ADMOB_BANNER_ID", esc(cfg.getProperty("admob_banner_id", ""))
         buildConfigField "String", "ADMOB_INTERSTITIAL_ID", esc(cfg.getProperty("admob_interstitial_id", ""))
@@ -69,6 +74,9 @@ android {
         main {
             def proGroups = cfg.getProperty("pro_groups", "").split(",").collect { it.trim() }
             java.srcDirs += proGroups.contains("admob") ? "src/admob/java" : "src/noadmob/java"
+            if (cfg.getProperty("push_enabled", "false") == "true") {
+                java.srcDirs += "src/push/java"
+            }
         }
     }
     buildFeatures { buildConfig true }
@@ -99,6 +107,9 @@ dependencies {
     // Dependensi kondisional Fitur Pro: SDK iklan + UMP hanya bila kelompok
     // admob dipilih. Biometrik memakai framework API 28+, tanpa dependensi.
     def proGroups = cfg.getProperty("pro_groups", "").split(",").collect { it.trim() }
+    if (cfg.getProperty("push_enabled", "false") == "true") {
+        implementation "com.google.firebase:firebase-messaging:24.1.0"
+    }
     if (proGroups.contains("admob")) {
         implementation "com.google.android.gms:play-services-ads:23.6.0"
         implementation "com.google.android.ump:user-messaging-platform:3.1.0"

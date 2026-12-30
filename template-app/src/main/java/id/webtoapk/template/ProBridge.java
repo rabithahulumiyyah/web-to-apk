@@ -107,13 +107,13 @@ public final class ProBridge {
         void onResult(int resultCode, Intent data);
     }
 
-    // ---- Registri 158 method -> kelompok ----
+    // ---- Registri 159 method -> kelompok ----
     static final Map<String, String> METHODS = new LinkedHashMap<>();
     static {
         reg("notifications", "showToast", "vibrate", "vibratePattern", "cancelVibrate",
                 "showNotification", "cancelNotification", "cancelAllNotifications",
                 "requestNotificationPermission", "scheduleNotification",
-                "cancelScheduledNotification", "canScheduleExactAlarms",
+                "cancelScheduledNotification", "canScheduleExactAlarms", "getPushToken",
                 "openExactAlarmSettings", "openNotificationSettings", "getDndStatus");
         reg("permissions", "hasPermission", "requestPermission", "requestPermissions",
                 "requestPermissionsDetailed", "getPermissionStatus", "getDeclaredPermissions",
@@ -868,6 +868,15 @@ public final class ProBridge {
                 if (v != null) v.cancel();
                 cb.ok(true);
                 return true;
+            }
+            case "getPushToken": {
+                String token = act.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                        .getString("push_token", "");
+                JSONObject o = new JSONObject();
+                o.put("enabled", BuildConfig.PUSH_ENABLED);
+                o.put("token", token == null ? "" : token);
+                cb.ok(o);
+                break;
             }
             case "showNotification": {
                 int id = a.i("id", 1);

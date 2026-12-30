@@ -40,6 +40,7 @@ FEATURE_DEFAULTS = {
     "offline_title": "", "offline_message": "", "rate_prompt_after": 0,
     # Fitur Pro + tampilan + izin tambahan (divalidasi rinci di bawah).
     "pro_groups": [], "admob": {}, "appearance": None, "extra_permissions": [],
+    "push": {"enabled": False},
 }
 try:
     raw_features = json.loads(os.environ.get("FEATURES_JSON") or "{}")
@@ -75,7 +76,8 @@ _consume_url = ""
 _consume_token = ""
 if _source is not None:
     if not isinstance(_source, dict) or set(_source) - {
-            "mode", "asset_url", "icon_asset_url", "token", "name", "consume_url"}:
+            "mode", "asset_url", "icon_asset_url", "push_asset_url",
+            "token", "name", "consume_url"}:
         fail("sumber internal tidak dikenal.")
     source_mode = str(_source.get("mode") or "link").lower()
     source_name = str(_source.get("name") or "")[:120]
@@ -101,10 +103,13 @@ if _source is not None:
         if _source.get("icon_asset_url"):
             icon_path = _download_asset(
                 str(_source["icon_asset_url"]), "/tmp/vexnesia-icon.bin", 1024 * 1024)
+        if _source.get("push_asset_url"):
+            _download_asset(str(_source["push_asset_url"]),
+                            "/tmp/vexnesia-google-services.json", 256 * 1024)
     except SystemExit:
         raise
     except Exception as e:
-        fail(f"berkas sumber HTML/ikon tidak bisa diambil ({type(e).__name__}).")
+        fail(f"berkas sumber HTML/ikon/push tidak bisa diambil ({type(e).__name__}).")
 
 # ---- Fitur Pro: 13 kelompok method window.AndroidAPI ----
 PRO_GROUPS = ["notifications", "permissions", "device", "sharing", "location",
@@ -325,10 +330,40 @@ if not isinstance(aab["play_store"], dict):
 # diekstrak: batas ukuran/jumlah, ekstensi aman, tanpa zip-slip/symlink.
 OFFLINE_EXTENSIONS = {
     "html", "htm", "css", "js", "mjs", "json", "map", "png", "jpg", "jpeg",
-    "gif", "webp", "svg", "ico", "avif", "woff", "woff2", "ttf", "otf",
-    "eot", "mp3", "mp4", "webm", "wav", "ogg", "m4a", "txt", "md", "xml",
-    "pdf", "wasm",
+    "gif", "webp", "svg", "ico", "avif", "bmp", "cur", "woff", "woff2", "ttf",
+    "otf", "eot", "mp3", "mp4", "webm", "wav", "ogg", "m4a", "aac", "opus",
+    "flac", "mov", "txt", "md", "xml", "pdf", "wasm", "webmanifest", "csv",
+    "geojson", "glb", "gltf", "bin", "data", "mem", "symbols", "unityweb",
 }
+# Folder hasil build framework: Vite/React/Vue/Astro (dist), CRA/SvelteKit
+# (build), Next static export (out), Nuxt/Hugo (public), Jekyll (_site),
+# Cordova/Capacitor (www), Angular (browser).
+FRAMEWORK_ROOTS = ["dist", "build", "out", "public", "www", "_site", "browser"]
+
+
+def bundle_entry_prefix(names):
+    def has(n):
+        return n in names
+    if has("index.html") or has("200.html"):
+        return ""
+    for r in FRAMEWORK_ROOTS:
+        if has(f"{r}/index.html") or has(f"{r}/200.html"):
+            return r + "/"
+    tops = {name.split("/")[0] for name in names}
+    if len(tops) == 1:
+        top = next(iter(tops))
+        if has(f"{top}/index.html") or has(f"{top}/200.html"):
+            return top + "/"
+        for r in FRAMEWORK_ROOTS:
+            if has(f"{top}/{r}/index.html") or has(f"{top}/{r}/200.html"):
+                return f"{top}/{r}/"
+        for name in names:
+            if re.fullmatch(re.escape(top) + r"/[^/]+/browser/(index|200)\.html", name):
+                return name.rsplit("/", 1)[0] + "/"
+    for name in names:
+        if re.fullmatch(r"[^/]+/[^/]+/browser/(index|200)\.html", name):
+            return name.rsplit("/", 1)[0] + "/"
+    return None
 offline_assets = False
 if source_mode not in ("link", "html"):
     fail("source_mode hanya link atau html.")
@@ -348,6 +383,12 @@ if source_mode == "html":
         raw_name = info.filename.replace("\\", "/")
         if raw_name.endswith("/"):
             continue
+        if (raw_name.startswith("__MACOSX/") or raw_name.endswith("/.DS_Store")
+                or raw_name == ".DS_Store" or raw_name.endswith("/Thumbs.db")):
+            continue
+        if "node_modules" in raw_name.split("/"):
+            fail("ZIP berisi node_modules. Zip hanya folder hasil build-nya "
+                 "saja (dist/build/out), bukan seluruh proyek.")
         parts = [x for x in raw_name.split("/") if x not in ("", ".")]
         if (not parts or raw_name.startswith("/") or ".." in parts
                 or re.match(r"^[A-Za-z]:", raw_name)):
@@ -369,17 +410,10 @@ if source_mode == "html":
     if total_uncompressed > 10 * 1024 * 1024:
         fail("isi bundle HTML melebihi 10 MB sesudah dibuka.")
     names = [entry_name for _, entry_name in entries]
-    if "index.html" in names:
-        prefix = ""
-    else:
-        tops = {name.split("/")[0] for name in names}
-        if len(tops) == 1:
-            top = next(iter(tops))
-            if f"{top}/index.html" not in names:
-                fail("ZIP harus berisi index.html di akar atau di dalam satu folder utama.")
-            prefix = top + "/"
-        else:
-            fail("ZIP harus berisi index.html di akar atau di dalam satu folder utama.")
+    prefix = bundle_entry_prefix(names)
+    if prefix is None:
+        fail("ZIP harus berisi index.html (atau folder hasil build "
+             "dist/build/out/public berisi index.html).")
     www = TPL / "src/main/assets/www"
     if www.exists():
         shutil.rmtree(www)
@@ -396,8 +430,27 @@ if source_mode == "html":
         dest.parent.mkdir(parents=True, exist_ok=True)
         with zf.open(info) as src, open(dest, "wb") as out:
             shutil.copyfileobj(src, out, 1024 * 64)
+    # SPA fallback Nuxt/hosting statis: 200.html menjadi pintu masuk.
+    if not (www / "index.html").is_file() and (www / "200.html").is_file():
+        shutil.copyfile(www / "200.html", www / "index.html")
     if not (www / "index.html").is_file():
         fail("index.html tidak ditemukan sesudah bundle dibuka.")
+    # Hasil build framework sering memakai jalur absolut (/assets/...).
+    # Di dalam aplikasi offline jalur itu harus relatif terhadap index.html,
+    # jadi src/href/content absolut ditulis ulang (bukan //protokol-relatif).
+    for html_file in www.rglob("*.html"):
+        try:
+            text = html_file.read_text(encoding="utf-8", errors="strict")
+        except Exception:
+            continue
+        depth = len(html_file.relative_to(www).parts) - 1
+        rel = "../" * depth
+        fixed = re.sub(r"((?:src|href|content)\s*=\s*[\"'])/(?!/)",
+                       lambda m: m.group(1) + rel, text)
+        fixed = re.sub(r"url\(\s*([\"']?)/(?!/)",
+                       lambda m: "url(" + m.group(1) + rel, fixed)
+        if fixed != text:
+            html_file.write_text(fixed, encoding="utf-8")
     offline_assets = True
     url = "file:///android_asset/www/index.html"
     print(f"HTML offline dipasang: {len(entries)} berkas, "
@@ -428,6 +481,37 @@ def b64(s):
 version_code = aab["version_code"] if output_format == "aab" and aab["version_code"] > 0 else (int(run_number) if run_number.isdigit() else 1)
 min_sdk = aab["min_sdk"] if output_format == "aab" else 24
 target_sdk = 36
+# ---- Push FCM (Pro): google-services.json pengguna via aset bertoken ----
+push_raw = features.get("push") or {}
+if not isinstance(push_raw, dict) or set(push_raw) - {"enabled"} \
+        or not isinstance(push_raw.get("enabled", False), bool):
+    fail("features.push hanya berisi enabled true/false.")
+push_enabled = bool(push_raw.get("enabled"))
+gs_path = TPL / "google-services.json"
+if push_enabled:
+    tmp_gs = Path("/tmp/vexnesia-google-services.json")
+    if not tmp_gs.is_file():
+        fail("Push aktif tetapi google-services.json tidak terkirim.")
+    try:
+        gs_cfg = json.loads(tmp_gs.read_text(encoding="utf-8"))
+    except Exception:
+        fail("google-services.json belum terbaca sebagai JSON.")
+    gs_text = json.dumps(gs_cfg)
+    if re.search(r"private_key|service_account|BEGIN [A-Z ]*PRIVATE KEY", gs_text):
+        fail("Kunci rahasia service account ditolak. Unggah google-services.json saja.")
+    clients = gs_cfg.get("client") if isinstance(gs_cfg, dict) else None
+    packages = []
+    for c in clients or []:
+        try:
+            packages.append(c["client_info"]["android_client_info"]["package_name"])
+        except Exception:
+            pass
+    if package not in packages:
+        fail("Package name google-services.json tidak sama dengan package build.")
+    shutil.copyfile(tmp_gs, gs_path)
+    print("Push FCM aktif: google-services.json pengguna dipasang.")
+elif gs_path.exists():
+    gs_path.unlink()
 splash_color = features["splash_color"] or theme
 (TPL / "app-config.properties").write_text(
     f"website_url={props_escape(url)}\n"
@@ -458,7 +542,7 @@ splash_color = features["splash_color"] or theme
     f"feature_offline_title_b64={b64(features['offline_title'])}\n"
     f"feature_offline_message_b64={b64(features['offline_message'])}\n"
     f"feature_rate_prompt_after={features['rate_prompt_after']}\n"
-    f"pro_groups={','.join(pro_groups)}\n"
+    f"pro_groups={','.join(pro_groups)}\n"    f"push_enabled={str(push_enabled).lower()}\n"
     f"admob_app_id={admob['app_id']}\n"
     f"admob_banner_id={admob['banner_id']}\n"
     f"admob_interstitial_id={admob['interstitial_id']}\n"
@@ -491,6 +575,7 @@ manifest = re.sub(r'\s*<uses-feature [^>]*/>', "", manifest)
 manifest = re.sub(r'\s*<meta-data android:name="com\.google\.android\.gms\.ads\.APPLICATION_ID"[^>]*/>', "", manifest)
 manifest = re.sub(r'\s*<receiver android:name="\.(?:ScheduledNotificationReceiver|BootReceiver)"[^>]*(?:/>|>.*?</receiver>)', "", manifest, flags=re.S)
 manifest = re.sub(r'\s*<service android:name="\.ScreenCaptureService"[^>]*(?:/>|>.*?</service>)', "", manifest, flags=re.S)
+manifest = re.sub(r'\s*<service android:name="\.PushService"[^>]*(?:/>|>.*?</service>)', "", manifest, flags=re.S)
 manifest = re.sub(r'\s*<intent-filter android:label="vexnesia-deep-link">.*?</intent-filter>', "", manifest, flags=re.S)
 
 # name -> (max_sdk, flags); penggabungan memilih yang paling tidak membatasi.
@@ -566,6 +651,8 @@ if "sharing" in pro_groups:
     add_permission("com.android.alarm.permission.SET_ALARM")
 if "admob" in pro_groups:
     add_permission("com.google.android.gms.permission.AD_ID")
+if push_enabled:
+    add_permission("android.permission.POST_NOTIFICATIONS")
 
 # Izin tambahan katalog 52: hanya yang dipilih; penyimpanan lama dibatasi
 # maxSdk agar tidak meminta izin yang sudah tidak berlaku di Android baru.
@@ -632,6 +719,12 @@ if "device" in pro_groups:
     component_lines.append(
         '        <service android:name=".ScreenCaptureService" android:exported="false" '
         'android:foregroundServiceType="mediaProjection"/>')
+if push_enabled:
+    component_lines += [
+        '        <service android:name=".PushService" android:exported="false">',
+        '            <intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT"/></intent-filter>',
+        '        </service>',
+    ]
 if "admob" in pro_groups:
     component_lines.append(
         '        <meta-data android:name="com.google.android.gms.ads.APPLICATION_ID" '
@@ -705,7 +798,7 @@ if icon_path or icon_url:
 
 safe_features = {k: v for k, v in features.items()
                  if k not in ("admob", "pro_groups", "appearance",
-                              "extra_permissions", "_vexnesia_source")}
+                              "extra_permissions", "_vexnesia_source", "push")}
 admob_summary = ("tidak dipilih" if "admob" not in pro_groups else
                  ("mode uji" if admob["test_ads"] else "mode nyata")
                  + f" banner={admob['banner_enabled']}"
